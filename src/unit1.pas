@@ -1,7 +1,7 @@
 (******************************************************************************)
 (* FileChecker2                                                    26.12.2026 *)
 (*                                                                            *)
-(* Version     : 0.01                                                         *)
+(* Version     : 0.02                                                         *)
 (*                                                                            *)
 (* Author      : Uwe Schächterle (Corpsman)                                   *)
 (*                                                                            *)
@@ -25,6 +25,7 @@
 (*                 werden nicht aktualisiert -> Die Jobs werden ungültig      *)
 (*                                                                            *)
 (* History     : 0.01 - Initial version                                       *)
+(*               0.02 - FIX AV when labels contain spaces                     *)
 (*                                                                            *)
 (******************************************************************************)
 (*  Silk icon set 1.3 used                                                    *)
@@ -172,7 +173,7 @@ Var
 Begin
   aDir := ExtractFileDir(ParamStr(0));
   SetCurrentDir(aDir);
-  Caption := 'Filechecker 2 ver. 0.01, by Corpsman, www.Corpsman.de';
+  Caption := 'Filechecker 2 ver. 0.02, by Corpsman, www.Corpsman.de';
   ResultsAsFolders := false;
   Categories := TStringList.Create;
   IniFile := TIniFile.Create(GetAppConfigFile(false, true));

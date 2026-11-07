@@ -40,7 +40,6 @@ Type
     Function CreateLCLRoot(aLabel: String; aFree, aSize: Int64; aTop: integer): TGroupBox;
   public
     Procedure Init;
-
   End;
 
 Var
@@ -68,9 +67,11 @@ Function TForm11.CreateLCLRoot(aLabel: String; aFree, aSize: Int64;
 Var
   L: TLabel;
   p: TProgressBar;
+  ComponentName: String;
 Begin
+  ComponentName := StringReplace(aLabel, ' ', '_', [rfReplaceAll]);
   result := TGroupBox.Create(ScrollBox1);
-  result.name := 'gb' + aLabel;
+  result.name := 'gb' + ComponentName;
   result.Parent := ScrollBox1;
   result.Left := Scale96ToForm(8);
   result.Top := aTop;
