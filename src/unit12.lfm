@@ -13,12 +13,16 @@ object Form12: TForm12
   object ListBox1: TListBox
     Left = 88
     Height = 80
+    Hint = 'Double click to assign to the selected files'
     Top = 48
     Width = 240
     Anchors = [akTop, akLeft, akRight, akBottom]
     ItemHeight = 0
-    TabOrder = 0
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 2
     TopIndex = -1
+    OnDblClick = Button4Click
   end
   object Label1: TLabel
     Left = 8
@@ -47,19 +51,26 @@ object Form12: TForm12
   object Edit1: TEdit
     Left = 88
     Height = 26
+    Hint = 'New category, press Return to add'
     Top = 8
     Width = 240
     Anchors = [akTop, akLeft, akRight]
-    TabOrder = 2
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 0
     Text = 'Edit1'
+    OnKeyDown = Edit1KeyDown
   end
   object Button2: TButton
     Left = 336
     Height = 80
+    Hint = 'Delete the category and remove it from all files'
     Top = 48
     Width = 40
     Anchors = [akTop, akRight, akBottom]
     Caption = 'Del'
+    ParentShowHint = False
+    ShowHint = True
     TabOrder = 3
     OnClick = Button2Click
   end
@@ -69,7 +80,7 @@ object Form12: TForm12
     Top = 176
     Width = 368
     Anchors = [akLeft, akRight, akBottom]
-    Caption = ' Dataset '
+    Caption = ' Selected file(s) '
     ClientHeight = 55
     ClientWidth = 366
     TabOrder = 4
@@ -81,7 +92,7 @@ object Form12: TForm12
       Caption = 'Filename'
     end
     object Label4: TLabel
-      Left = 80
+      Left = 88
       Height = 16
       Top = 8
       Width = 40
@@ -95,7 +106,7 @@ object Form12: TForm12
       Caption = 'Categories'
     end
     object Label6: TLabel
-      Left = 80
+      Left = 88
       Height = 16
       Top = 32
       Width = 40
@@ -108,6 +119,7 @@ object Form12: TForm12
     Top = 264
     Width = 368
     Anchors = [akLeft, akRight, akBottom]
+    Cancel = True
     Caption = 'OK'
     ModalResult = 1
     TabOrder = 5
@@ -118,7 +130,7 @@ object Form12: TForm12
     Top = 136
     Width = 136
     Anchors = [akLeft, akBottom]
-    Caption = 'Add category to --\/'
+    Caption = 'Assign to file(s)'
     TabOrder = 6
     OnClick = Button4Click
   end
@@ -128,7 +140,7 @@ object Form12: TForm12
     Top = 136
     Width = 136
     Anchors = [akLeft, akBottom]
-    Caption = 'Del category from --\/'
+    Caption = 'Remove from file(s)'
     TabOrder = 7
     OnClick = Button5Click
   end

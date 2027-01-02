@@ -41,12 +41,15 @@ Type
     Procedure Button1Click(Sender: TObject);
     Procedure Button2Click(Sender: TObject);
     Procedure Button3Click(Sender: TObject);
+    Procedure FormCloseQuery(Sender: TObject; Var CanClose: Boolean);
     Procedure FormCreate(Sender: TObject);
     Procedure SpeedButton3Click(Sender: TObject);
   private
 
     fAbort: Boolean;
+    Procedure EnableControls(Running: Boolean);
     Procedure RefreshGrid();
+    Procedure ExecuteJobs;
   public
     Procedure Init;
 
@@ -73,7 +76,21 @@ Const
 Var
   InOut: Array Of Array[0..1] Of int64;
 
-  { TForm6 }
+(*
+ * Wurde das Root Verzeichnis inzwischen aus den Settings gelöscht, dann gibt es auch keine Zeile dafür
+ *)
+
+Procedure AddToInOut(Const aRoot: String; aDir: Integer; aSize: Int64);
+Var
+  index: Integer;
+Begin
+  index := GetRootIndexOf(aRoot);
+  If index <> -1 Then Begin
+    InOut[index][aDir] := InOut[index][aDir] + aSize;
+  End;
+End;
+
+{ TForm6 }
 
 Procedure TForm6.FormCreate(Sender: TObject);
 Begin
@@ -104,7 +121,7 @@ End;
 Procedure TForm6.Button3Click(Sender: TObject);
 Begin
   // Fragt ob es Jobs abbrechen soll und geht ggf raus
-  If Not Button1.Enabled Then Begin
+  If Button2.Enabled Then Begin
     Case Application.MessageBox('Jobs are running, abort ?', 'Question', MB_ICONQUESTION Or MB_YESNO) Of
       id_yes: Begin
           Button2Click(Nil);
@@ -121,38 +138,69 @@ End;
 Procedure TForm6.Button2Click(Sender: TObject);
 Begin
   // Cancel, bricht Jobs ab und geht raus
-  If Not Button1.Enabled Then Begin
+  If Button2.Enabled Then Begin
     fAbort := true;
-    showmessage('The current job will be finished, than will abort.');
+    showmessage('The current job will be finished, then it stops.');
+    exit; // Der Dialog muss offen bleiben, so lange ExecuteJobs die PendingJobs bearbeitet
   End;
   Close;
 End;
 
-Procedure TForm6.Button1Click(Sender: TObject);
-Var
-  cnt, i, j, index: Integer;
-  JobsDone: Array Of Boolean;
+Procedure TForm6.FormCloseQuery(Sender: TObject; Var CanClose: Boolean);
 Begin
-  button1.Enabled := false;
+  If Button2.Enabled Then Begin
+    CanClose := false;
+    fAbort := true;
+  End;
+End;
+
+Procedure TForm6.EnableControls(Running: Boolean);
+Begin
+  button1.Enabled := (Not Running) And (label4.caption <> '0');
+  Button2.Enabled := Running;
+  SpeedButton3.Enabled := (Not Running) And assigned(PendingJobs); // Während der Ausführung dürfen keine Jobs gelöscht werden
+End;
+
+Procedure TForm6.Button1Click(Sender: TObject);
+Begin
+  EnableControls(true);
+  Try
+    ExecuteJobs;
+  Finally
+    EnableControls(false);
+  End;
+End;
+
+Procedure TForm6.ExecuteJobs;
+Var
+  cnt, i, j: Integer;
+  JobsDone: Array Of Boolean;
+  CopyCommanderAvailable: Boolean;
+  Errors: TStringList;
+  ErrorText, s: String;
+Begin
+  If PendingJobs = Nil Then exit;
   // Execute Jobs
   fAbort := false;
   ProgressBar1.Max := strtoint(label4.caption);
   ProgressBar1.Position := 0;
+  CopyCommanderAvailable := true;
+  Errors := TStringList.Create;
   JobsDone := Nil;
   setlength(JobsDone, length(PendingJobs));
   FillChar(JobsDone[0], length(PendingJobs), false);
   For i := 0 To high(PendingJobs) Do Begin
-    If ExecuteJob(PendingJobs[i]) Then Begin
+    label5.caption := format('%d/%d: %s', [ProgressBar1.Position, ProgressBar1.Max, ExtractFileName(PendingJobs[i].TargetFilename)]);
+    Application.ProcessMessages;
+    If ExecuteJob(PendingJobs[i], ErrorText, CopyCommanderAvailable) Then Begin
       JobsDone[i] := true;
       ProgressBar1.Position := ProgressBar1.Position + 1;
       label5.caption := format('%d/%d', [ProgressBar1.Position, ProgressBar1.Max]);
       // !! ACHTUNG !!, die Umkehrfunktion zu dem hier ist implementiert in TForm6.Init
       Case PendingJobs[i].Job Of
         jMove: Begin
-            index := GetRootIndexOf(PendingJobs[i].SourceRoot);
-            InOut[index][_Out] := InOut[index][_Out] - PendingJobs[i].FileSize;
-            index := GetRootIndexOf(PendingJobs[i].TargetRoot);
-            InOut[index][_In] := InOut[index][_In] - PendingJobs[i].FileSize;
+            AddToInOut(PendingJobs[i].SourceRoot, _Out, -PendingJobs[i].FileSize);
+            AddToInOut(PendingJobs[i].TargetRoot, _In, -PendingJobs[i].FileSize);
           End;
       Else Begin
           Raise exception.create('Error: TForm6.Button1Click, missing handler for ' + JobDetailToString(PendingJobs[i].Job));
@@ -162,7 +210,7 @@ Begin
       Application.ProcessMessages;
     End
     Else Begin
-      nop(); // For debugging
+      If ErrorText <> '' Then Errors.Add(ExtractFileName(PendingJobs[i].TargetFilename) + ': ' + ErrorText);
     End;
     If fAbort Then Begin
       break;
@@ -181,24 +229,43 @@ Begin
   End;
   StopCopyCommander(CopyCommanderIP, CopyCommanderPort);
   If fAbort Then Begin
-    showmessage(format('Abort, was able to finish: %d Jobs', [cnt]));
+    s := format('Abort, was able to finish: %d Jobs', [cnt]);
   End
   Else Begin
-    showmessage(format('Done, was able to finish: %d Jobs', [cnt]));
+    s := format('Done, was able to finish: %d Jobs', [cnt]);
   End;
+  // Alle Fehler auf ein mal, nicht für jeden Job einen eigenen Dialog
+  If Errors.Count <> 0 Then Begin
+    s := s + LineEnding + LineEnding + format('%d Jobs failed and stay pending:', [Errors.Count]);
+    For i := 0 To Errors.Count - 1 Do Begin
+      If i = 10 Then Begin
+        s := s + LineEnding + '...';
+        break;
+      End;
+      s := s + LineEnding + Errors[i];
+    End;
+  End;
+  Errors.free;
+  showmessage(s);
   Init;
-  button1.Enabled := true;
 End;
 
 Procedure TForm6.Init;
 
 Var
-  i, index: Integer;
+  i: Integer;
 
 Begin
   label2.caption := inttostr(length(PendingJobs));
   label4.caption := inttostr(PendingJobsDoable());
   label5.caption := '';
+  If PendingJobs = Nil Then Begin
+    label5.caption := 'There are no pending jobs.';
+  End
+  Else Begin
+    If label4.caption = '0' Then label5.caption := 'No job doable now, root folders are offline.';
+  End;
+  EnableControls(false);
   ProgressBar1.Position := 0;
   InOut := Nil;
   setlength(InOut, Length(RootFolders));
@@ -210,10 +277,8 @@ Begin
     // !! ACHTUNG !!, die Umkehrfunktion zu dem hier ist implementiert in TForm6.Button1Click
     Case PendingJobs[i].Job Of
       jMove: Begin
-          index := GetRootIndexOf(PendingJobs[i].SourceRoot);
-          InOut[index][_Out] := InOut[index][_Out] + PendingJobs[i].FileSize;
-          index := GetRootIndexOf(PendingJobs[i].TargetRoot);
-          InOut[index][_In] := InOut[index][_In] + PendingJobs[i].FileSize;
+          AddToInOut(PendingJobs[i].SourceRoot, _Out, PendingJobs[i].FileSize);
+          AddToInOut(PendingJobs[i].TargetRoot, _In, PendingJobs[i].FileSize);
         End;
     Else Begin
         Raise exception.create('Error: TForm6.Init, missing handler for ' + JobDetailToString(PendingJobs[i].Job));

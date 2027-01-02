@@ -14,24 +14,29 @@ object Form2: TForm2
     Height = 25
     Top = 496
     Width = 75
+    Anchors = [akRight, akBottom]
+    Cancel = True
     Caption = 'Cancel'
     ModalResult = 2
-    TabOrder = 0
+    TabOrder = 10
   end
   object Button2: TButton
     Left = 544
     Height = 25
     Top = 496
     Width = 75
+    Anchors = [akRight, akBottom]
     Caption = 'OK'
-    ModalResult = 1
-    TabOrder = 1
+    Default = True
+    TabOrder = 11
+    OnClick = Button2Click
   end
   object GroupBox1: TGroupBox
     Left = 8
     Height = 224
     Top = 48
     Width = 624
+    Anchors = [akTop, akLeft, akRight, akBottom]
     Caption = ' Root folders '
     ClientHeight = 207
     ClientWidth = 622
@@ -41,8 +46,9 @@ object Form2: TForm2
       Height = 81
       Top = 112
       Width = 560
+      Anchors = [akTop, akLeft, akRight, akBottom]
       ItemHeight = 0
-      TabOrder = 0
+      TabOrder = 6
       TopIndex = -1
       OnClick = ListBox1Click
     end
@@ -54,11 +60,12 @@ object Form2: TForm2
       Caption = 'Folder:'
     end
     object Edit1: TEdit
-      Left = 72
+      Left = 88
       Height = 26
       Top = 6
-      Width = 456
-      TabOrder = 1
+      Width = 440
+      Anchors = [akTop, akLeft, akRight]
+      TabOrder = 0
       Text = 'Edit1'
     end
     object Label2: TLabel
@@ -69,10 +76,14 @@ object Form2: TForm2
       Caption = 'Label:'
     end
     object Edit2: TEdit
-      Left = 72
+      Left = 88
       Height = 26
+      Hint = 'Unique name, shown in front of each file'
       Top = 40
-      Width = 456
+      Width = 440
+      Anchors = [akTop, akLeft, akRight]
+      ParentShowHint = False
+      ShowHint = True
       TabOrder = 2
       Text = 'Edit2'
     end
@@ -81,26 +92,35 @@ object Form2: TForm2
       Height = 25
       Top = 7
       Width = 75
-      Caption = 'Set'
-      TabOrder = 3
+      Anchors = [akTop, akRight]
+      Caption = 'Browse'
+      TabOrder = 1
       OnClick = Button3Click
     end
     object Button4: TButton
       Left = 536
       Height = 25
-      Top = 82
+      Hint = 'Add the values on the left as new root folder'
+      Top = 40
       Width = 75
-      Caption = 'v ADD'
+      Anchors = [akTop, akRight]
+      Caption = 'v Add'
+      ParentShowHint = False
+      ShowHint = True
       TabOrder = 4
       OnClick = Button4Click
     end
     object Button5: TButton
       Left = 576
       Height = 33
+      Hint = 'Remove the selected root folder from the list'
       Top = 136
       Width = 35
+      Anchors = [akTop, akRight]
       Caption = 'Del'
-      TabOrder = 5
+      ParentShowHint = False
+      ShowHint = True
+      TabOrder = 8
       OnClick = Button5Click
     end
     object Label5: TLabel
@@ -111,33 +131,57 @@ object Form2: TForm2
       Caption = 'Excludes:'
     end
     object Edit5: TEdit
-      Left = 72
+      Left = 88
       Height = 26
-      Hint = 'List separated by ;'
+      Hint = 'Files and folders whose path contains one of these texts are ignored during the scan.'#10'Separate multiple entries by ;'
       Top = 72
-      Width = 456
+      Width = 440
+      Anchors = [akTop, akLeft, akRight]
       ParentShowHint = False
       ShowHint = True
-      TabOrder = 6
+      TabOrder = 3
       Text = 'Edit5'
+      TextHint = 'e.g. lost+found;.Trash'
     end
     object Button8: TButton
       Left = 576
       Height = 25
+      Hint = 'Move up'
       Top = 112
       Width = 35
+      Anchors = [akTop, akRight]
       Caption = '^'
+      ParentShowHint = False
+      ShowHint = True
       TabOrder = 7
       OnClick = Button8Click
     end
     object Button9: TButton
       Left = 576
       Height = 25
+      Hint = 'Move down'
       Top = 168
       Width = 35
+      Anchors = [akTop, akRight]
       Caption = 'v'
-      TabOrder = 8
+      ParentShowHint = False
+      ShowHint = True
+      TabOrder = 9
       OnClick = Button9Click
+    end
+    object Button12: TButton
+      Left = 536
+      Height = 25
+      Hint = 'Take over the values on the left into the selected root folder'
+      Top = 73
+      Width = 75
+      Anchors = [akTop, akRight]
+      Caption = 'v Update'
+      Enabled = False
+      ParentShowHint = False
+      ShowHint = True
+      TabOrder = 5
+      OnClick = Button12Click
     end
   end
   object Label3: TLabel
@@ -153,9 +197,10 @@ object Form2: TForm2
     Hint = 'If you are in offline mode, this folder stores all files which later need to be synced to the root folders.'#10'It need to be reachable by "rename" files!'
     Top = 8
     Width = 416
+    Anchors = [akTop, akLeft, akRight]
     ParentShowHint = False
     ShowHint = True
-    TabOrder = 3
+    TabOrder = 0
     Text = 'Edit3'
   end
   object Button6: TButton
@@ -163,8 +208,9 @@ object Form2: TForm2
     Height = 25
     Top = 7
     Width = 75
-    Caption = 'Set'
-    TabOrder = 4
+    Anchors = [akTop, akRight]
+    Caption = 'Browse'
+    TabOrder = 1
     OnClick = Button6Click
   end
   object Label4: TLabel
@@ -172,25 +218,41 @@ object Form2: TForm2
     Height = 16
     Top = 272
     Width = 222
+    Anchors = [akLeft, akBottom]
     Caption = 'Command to run CopyCommander2:'
   end
   object Edit4: TEdit
     Left = 16
     Height = 26
+    Hint = 'CopyCommander2 needs the parameters -enablerest and -restport=8080'
     Top = 296
-    Width = 603
-    TabOrder = 5
+    Width = 520
+    Anchors = [akLeft, akRight, akBottom]
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 3
     Text = 'Edit4'
+  end
+  object Button13: TButton
+    Left = 544
+    Height = 25
+    Top = 295
+    Width = 75
+    Anchors = [akRight, akBottom]
+    Caption = 'Browse'
+    TabOrder = 4
+    OnClick = Button13Click
   end
   object GroupBox2: TGroupBox
     Left = 8
     Height = 192
     Top = 336
     Width = 240
+    Anchors = [akLeft, akBottom]
     Caption = ' Database server '
     ClientHeight = 175
     ClientWidth = 238
-    TabOrder = 6
+    TabOrder = 5
     object Label6: TLabel
       Left = 8
       Height = 16
@@ -199,10 +261,10 @@ object Form2: TForm2
       Caption = 'URL:'
     end
     object Edit6: TEdit
-      Left = 80
+      Left = 88
       Height = 26
       Top = 6
-      Width = 152
+      Width = 144
       TabOrder = 0
       Text = 'Edit6'
     end
@@ -214,10 +276,10 @@ object Form2: TForm2
       Caption = 'Port:'
     end
     object Edit7: TEdit
-      Left = 80
+      Left = 88
       Height = 26
       Top = 40
-      Width = 152
+      Width = 144
       TabOrder = 1
       Text = 'Edit7'
     end
@@ -236,41 +298,41 @@ object Form2: TForm2
       Caption = 'Password:'
     end
     object Edit9: TEdit
-      Left = 80
+      Left = 88
       Height = 26
       Top = 106
-      Width = 152
+      Width = 144
       EchoMode = emPassword
       PasswordChar = '*'
-      TabOrder = 2
+      TabOrder = 3
       Text = 'Edit9'
     end
     object Edit10: TEdit
-      Left = 80
+      Left = 88
       Height = 26
       Hint = 'Username is case sensitive !'
       Top = 72
-      Width = 152
+      Width = 144
       ParentShowHint = False
       ShowHint = True
-      TabOrder = 3
+      TabOrder = 2
       Text = 'Edit10'
     end
     object Button10: TButton
       Left = 8
       Height = 25
       Top = 144
-      Width = 105
-      Caption = 'Testlogin'
+      Width = 90
+      Caption = 'Test login'
       TabOrder = 4
       OnClick = Button10Click
     end
     object Button11: TButton
-      Left = 127
+      Left = 104
       Height = 25
       Top = 144
-      Width = 105
-      Caption = 'new Password'
+      Width = 128
+      Caption = 'Change password'
       TabOrder = 5
       OnClick = Button11Click
     end
@@ -280,8 +342,9 @@ object Form2: TForm2
     Height = 65
     Top = 359
     Width = 304
+    Anchors = [akLeft, akRight, akBottom]
     ItemHeight = 0
-    TabOrder = 7
+    TabOrder = 6
     TopIndex = -1
   end
   object Label8: TLabel
@@ -289,15 +352,20 @@ object Form2: TForm2
     Height = 16
     Top = 336
     Width = 83
+    Anchors = [akLeft, akBottom]
     Caption = 'Query history:'
   end
   object Button7: TButton
     Left = 584
     Height = 65
+    Hint = 'Remove the selected query from the history'
     Top = 359
     Width = 35
+    Anchors = [akRight, akBottom]
     Caption = 'Del'
-    TabOrder = 8
+    ParentShowHint = False
+    ShowHint = True
+    TabOrder = 7
     OnClick = Button7Click
   end
   object CheckBox1: TCheckBox
@@ -305,6 +373,7 @@ object Form2: TForm2
     Height = 22
     Top = 464
     Width = 219
+    Anchors = [akLeft, akBottom]
     Caption = 'Always jump to last search result'
     TabOrder = 9
   end
@@ -313,15 +382,22 @@ object Form2: TForm2
     Height = 16
     Top = 442
     Width = 178
-    Caption = 'Min Charcount to start search'
+    Anchors = [akLeft, akBottom]
+    Caption = 'Min. chars to start search:'
   end
   object Edit8: TEdit
     Left = 512
     Height = 26
     Top = 432
     Width = 64
-    TabOrder = 10
+    Anchors = [akLeft, akBottom]
+    TabOrder = 8
     Text = 'Edit8'
+  end
+  object OpenDialog1: TOpenDialog
+    Filter = 'CopyCommander2|CopyCommander2*|All|*'
+    Left = 432
+    Top = 160
   end
   object SelectDirectoryDialog1: TSelectDirectoryDialog
     Left = 296

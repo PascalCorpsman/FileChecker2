@@ -62,6 +62,7 @@ Var
   Restclient: TRestClient = Nil;
   DummyObject: TDummyObject = Nil;
   at: QWord;
+  CopyCommanderProcess: TProcessUTF8 = Nil; // <> Nil, wenn der Copy Commander von uns gestartet wurde
 
 Procedure StartTimeOut;
 Begin
@@ -86,29 +87,46 @@ Begin
   If assigned(Restclient) Then Restclient.Free;
   Restclient := Nil;
   If assigned(DummyObject) Then
-    DummyObject.free
+    DummyObject.free;
+  DummyObject := Nil;
+  FreeAndNil(CopyCommanderProcess); // Gibt nur das Objekt frei, beendet nicht die Anwendung
 End;
 
 Function StartCopyCommander(aCommand: String): Boolean;
 Var
-  p: TProcessUTF8;
+  sl: TStringList;
 Begin
   result := false;
   If Not assigned(Restclient) Then exit;
-  p := TProcessUTF8.Create(Nil);
-  p.Options := [poWaitOnExit];
-  p.CurrentDirectory := ExtractFileDir(aCommand);
-  p.Executable := ExtractFileName(aCommand);
+  FreeAndNil(CopyCommanderProcess);
+  sl := TStringList.Create;
+  If FileExists(aCommand) Then Begin
+    sl.Add(aCommand); // Nur ein Dateiname, der darf auch ohne "" Leerzeichen enthalten
+  End
+  Else Begin
+    CommandToList(aCommand, sl);
+  End;
+  If sl.Count = 0 Then sl.Add('');
+  // Kein poWaitOnExit, sonst geht es hier erst weiter, wenn der Copy Commander wieder beendet wurde.
+  CopyCommanderProcess := TProcessUTF8.Create(Nil);
+  CopyCommanderProcess.Executable := sl[0];
+  If FileExists(sl[0]) Then Begin
+    CopyCommanderProcess.Executable := ExpandFileName(sl[0]);
+    CopyCommanderProcess.CurrentDirectory := ExtractFileDir(CopyCommanderProcess.Executable);
+  End;
+  sl.Delete(0);
+  CopyCommanderProcess.Parameters.Assign(sl);
+  sl.free;
   Try
-    p.Execute;
+    CopyCommanderProcess.Execute;
   Except
-    showmessage('Error, unabe to run copycommander2' + LineEnding +
-      'Folder: ' + ExtractFileDir(aCommand) + LineEnding +
-      'CMD:' + ExtractFileName(aCommand)
+    showmessage('Error, unable to run copycommander2' + LineEnding +
+      'CMD: ' + CopyCommanderProcess.Executable + LineEnding +
+      'Parameters: ' + trim(CopyCommanderProcess.Parameters.Text)
       );
+    FreeAndNil(CopyCommanderProcess);
     exit;
   End;
-  p.free;
   result := true;
 End;
 
@@ -118,6 +136,8 @@ Var
 Begin
   result := false;
   If Not assigned(Restclient) Then exit;
+  If Not assigned(CopyCommanderProcess) Then exit; // Den hat der User selbst gestartet, oder er wurde nicht gebraucht
+  FreeAndNil(CopyCommanderProcess);
   If Not isCopyCommanderRestAPIRunning(aIP, aPort) Then exit;
   job := TJSONNode.Create;
   job.AddObj(TJSONValue.Create('skipJobs', 'true', true));
@@ -197,9 +217,9 @@ Begin
   // 2. Warten bis der Job erledigt ist.
   DummyObject.GetState := busy;
   Repeat
-    If Not Restclient.Get('/API/status', @DummyObject.OnGetResult) Then Begin
-      exit;
-    End;
+    If Not Restclient.Connected Then exit;
+    // Liefert false, wenn die letzte Antwort noch aussteht, dann warten wir einfach weiter
+    Restclient.Get('/API/status', @DummyObject.OnGetResult);
     // Der Copy Commander ist wieder Idle -> Wir sind fertig ;)
     If DummyObject.GetState = Idle Then Begin
       break;

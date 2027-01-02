@@ -74,6 +74,7 @@ Type
     Excludes: TStringArray; // Liste der Unterverzeichnisse, welche ignoriert werden sollem beim Scannen
     DiskSize: Int64; // Größe in Bytes der jeweiligen Festplatte 0 = Unbekannt
     DiskFree: Int64; // -1 = Unbekannt
+    OldRootFolder: String; // Nur im Settings Dialog: RootFolder vor der Änderung, '' = neu dazu gekommen
   End;
 
   TRootFolders = Array Of TRootFolder;
@@ -143,6 +144,17 @@ Procedure CreateReportFile2(FileName: String;
 Function TryDoMove(index: Integer; TargetRoot, TargetFilename: String): Boolean;
 
 (*
+ * False, wenn aFilename (relativ zu Root) so nicht auf der Platte oder in der Datenbank abgelegt werden kann
+ *)
+Function IsValidFilename(Const aFilename: String): Boolean;
+
+(*
+ * Index des Jobs, welcher die Datei erst noch dahin verschieben muss, wo sie laut Datenbank schon ist
+ * -1 = Es gibt keinen solchen Job
+ *)
+Function GetPendingJobOf(index: Integer): Integer;
+
+(*
  * Aktualisiert die Dynamischen Datenfelder des TDataSet Datensatzes von Index
  *)
 Procedure RefreshDynamicContent(index: integer);
@@ -152,7 +164,12 @@ Procedure RefreshDynamicContent(index: integer);
  *)
 Function PendingJobsDoable: integer;
 
-Function ExecuteJob(Const aJob: TJob): Boolean;
+(*
+ * ErrorText = '' und False, wenn Quelle oder Ziel gerade offline sind
+ * CopyCommanderAvailable wird auf False gesetzt, wenn der Copy Commander nicht gestartet werden konnte.
+ *      Alle weiteren Jobs versuchen es dann erst gar nicht mehr (jeder Versuch dauert mehrere Sekunden)
+ *)
+Function ExecuteJob(Const aJob: TJob; Out ErrorText: String; Var CopyCommanderAvailable: Boolean): Boolean;
 
 Function JobDetailToString(aDetail: TJobDetail): String;
 
@@ -177,9 +194,12 @@ Function DirIsEmpty(aDir: String): Boolean;
 
 Implementation
 
-Uses ucopycomandercontroller, dialogs, zstream
+Uses ucopycomandercontroller, dialogs, zstream, LazUTF8
 {$IFDEF Windows}
   , LazFileUtils
+{$ENDIF}
+{$IFDEF Unix}
+  , BaseUnix
 {$ENDIF}
   ;
 
@@ -212,6 +232,9 @@ Begin
   result := StringReplace(Input, '+', '++', [rfReplaceAll]);
   result := StringReplace(result, Separator, '+9', [rfReplaceAll]);
   result := StringReplace(result, LineEnding, '+3', [rfReplaceAll]);
+  // Einzelne CR / LF (z.B. aus der Zwischenablage) würden die Zeile sonst zerteilen -> Datensatz verloren
+  result := StringReplace(result, #13, '', [rfReplaceAll]);
+  result := StringReplace(result, #10, '+3', [rfReplaceAll]);
   // TODO: weitere ?
 End;
 
@@ -220,11 +243,29 @@ End;
  *)
 
 Function DeSerializeString(Const Input: String): String;
+Var
+  i: Integer;
 Begin
-  result := StringReplace(Input, '+3', LineEnding, [rfReplaceAll]);
-  result := StringReplace(result, '+9', Separator, [rfReplaceAll]);
-  // TODO: weitere ?
-  result := StringReplace(result, '++', '+', [rfReplaceAll]);
+  // Das muss Zeichen für Zeichen gehen, sonst wird z.B. aus "C+3" -> "C++3" -> "C+" + LineEnding
+  result := '';
+  i := 1;
+  While i <= length(Input) Do Begin
+    If (Input[i] = '+') And (i < length(Input)) Then Begin
+      inc(i);
+      Case Input[i] Of
+        '3': result := result + LineEnding;
+        '9': result := result + Separator;
+        '+': result := result + '+';
+        // TODO: weitere ?
+      Else
+        result := result + '+' + Input[i];
+      End;
+    End
+    Else Begin
+      result := result + Input[i];
+    End;
+    inc(i);
+  End;
 End;
 
 { TIntegersHelper }
@@ -377,15 +418,28 @@ Function StringToDataSet(Const aDataSet: String): TDataSet;
 Var
   sa: TStringArray;
   fs: TFormatSettings;
+  i: Integer;
 Begin
   fs := DefaultFormatSettings;
   fs.DecimalSeparator := '.';
   sa := aDataSet.Split(Separator);
-  // TODO: Checks ?
+  If length(sa) < 8 Then Begin
+    // Unvollständige Zeile, der Aufrufer erkennt das am leeren Root
+    result := Default(TDataSet);
+    exit;
+  End;
+  // Unter Linux darf ein Dateiname Tabs enthalten, in allen anderen Feldern sind sie nicht möglich
+  While length(sa) > 8 Do Begin
+    sa[0] := sa[0] + Separator + sa[1];
+    For i := 1 To high(sa) - 1 Do Begin
+      sa[i] := sa[i + 1];
+    End;
+    setlength(sa, high(sa));
+  End;
 
   result.Filename := sa[0];
   result.Root := sa[1];
-  result.Size := StrToInt64(sa[2]);
+  result.Size := StrToInt64Def(sa[2], 0);
   If trim(sa[3]) = '' Then Begin
     result.Rating := Nil;
   End
@@ -399,8 +453,8 @@ Begin
     result.Categories := sa[4].Split(Divider);
   End;
   result.Comment := DeSerializeString(sa[5]);
-  result.Scedule := StrToFloat(sa[6], fs);
-  result.Added := StrToFloat(sa[7], fs);
+  result.Scedule := StrToFloatDef(sa[6], 0, fs);
+  result.Added := StrToFloatDef(sa[7], 0, fs);
 End;
 
 Function FixPathDelims(aFileFolder: String): String;
@@ -417,24 +471,41 @@ End;
 Function RevertJob(Const aJob: TJob): boolean;
 Var
   sourceFile, sourcefolder: String;
-  index: Integer;
+  index, i: Integer;
 Begin
   result := false;
   Case aJob.Job Of
     jMove: Begin
-        // Physikalisches Verschieben der Datei
-        If Not FileExists(ajob.RealSourceFile) Then exit;
         sourceFile := aJob.SourceRoot + aJob.SourceFile;
-        sourcefolder := ExtractFileDir(sourceFile);
-        If Not ForceDirectories(sourcefolder) Then exit;
-        If Not RenameFile(ajob.RealSourceFile, sourceFile) Then exit;
+        // Physikalisches Verschieben der Datei, nur Notwendig wenn sie auch tatsächlich in den JobTempFolder verschoben wurde
+        If ajob.RealSourceFile <> sourceFile Then Begin
+          If Not FileExists(ajob.RealSourceFile) Then exit;
+          If Not DirectoryExists(aJob.SourceRoot) Then exit;
+          If FileExists(sourceFile) Then exit;
+          sourcefolder := ExtractFileDir(sourceFile);
+          If Not ForceDirectories(sourcefolder) Then exit;
+          If Not RenameFile(ajob.RealSourceFile, sourceFile) Then exit;
+        End;
         result := true;
+        // Den in AddMoveJob reservierten Platz wieder frei geben
+        index := GetRootIndexOf(aJob.TargetRoot);
+        If (index <> -1) And (aJob.TargetRoot <> aJob.SourceRoot) Then Begin
+          If RootFolders[index].DiskFree <> -1 Then
+            RootFolders[index].DiskFree := RootFolders[index].DiskFree + aJob.FileSize;
+        End;
         // Umtragen in der Datenbank
         index := GetIndexOf(aJob.TargetRoot, aJob.TargetFilename);
         If index = -1 Then exit;
+        // Wurde ein anderer Job abgebrochen, dessen Quelle das Ziel von diesem ist, dann gibt es den Namen 2 mal
+        For i := index + 1 To high(DataBase) Do Begin
+          If (DataBase[index].Size <> aJob.FileSize) And (DataBase[i].Size = aJob.FileSize) And
+            (DataBase[i].Root = aJob.TargetRoot) And (DataBase[i].Filename = aJob.TargetFilename) Then index := i;
+        End;
         DataBase[index].Filename := aJob.SourceFile;
         DataBase[index].Root := aJob.SourceRoot;
         RefreshDynamicContent(index);
+        SortFileList(DataBase);
+        DBChanged := true;
       End;
   Else Begin
       Raise exception.Create('RevertJob, not implemented for: ' + JobDetailToString(ajob.Job));
@@ -450,6 +521,8 @@ Var
 Begin
   // DataBase
   fn := IncludeTrailingPathDelimiter(GetAppConfigDir(false)) + 'database.db';
+  // Absturz in StoreDataBase zwischen DeleteFile und RenameFile
+  If (Not FileExists(fn)) And FileExists(fn + '.tmp') Then RenameFile(fn + '.tmp', fn);
   If Not FileExists(fn) Then exit;
   sl := TStringList.Create;
   sl.LoadFromFile(fn);
@@ -462,15 +535,16 @@ Begin
       inc(cnt);
     End;
   End;
-  sl.free;
   If length(DataBase) <> cnt Then Begin
-    // Eine Beschädigte DB wurde wieder her gestellt ..
+    // Eine Beschädigte DB wurde wieder her gestellt .. (das Original aufheben, es wird beim Beenden überschrieben)
+    sl.SaveToFile(fn + '.damaged');
     setlength(DataBase, cnt);
     DBChanged := true;
   End
   Else Begin
     DBChanged := false;
   End;
+  sl.free;
 End;
 
 Function DataBaseToStringList(): TStringList;
@@ -490,8 +564,14 @@ Var
 Begin
   If Not DBChanged Then exit;
   fn := IncludeTrailingPathDelimiter(GetAppConfigDir(false)) + 'database.db';
+  ForceDirectories(ExtractFileDir(fn));
   sl := DataBaseToStringList();
-  sl.SaveToFile(fn);
+  // Erst in eine 2. Datei schreiben, sonst ist bei einem Abbruch (Platte voll, Absturz) die ganze Datenbank weg
+  sl.SaveToFile(fn + '.tmp');
+{$IFDEF Windows}
+  DeleteFile(fn); // Unter Linux ersetzt RenameFile die alte Datei
+{$ENDIF}
+  If Not RenameFile(fn + '.tmp', fn) Then sl.SaveToFile(fn);
   sl.free;
   DBChanged := false;
 End;
@@ -704,11 +784,28 @@ Begin
   sl.free;
 End;
 
+(*
+ * Gibt es Filename noch nicht, dann wird er unverändert zurück gegeben, sonst <Name>_<Nummer><Ext>
+ *)
+
+Function GetFreeFilename(Const Filename: String): String;
+Var
+  i: Integer;
+Begin
+  result := Filename;
+  i := 1;
+  While FileExists(result) Do Begin
+    result := ChangeFileExt(Filename, '') + '_' + inttostr(i) + ExtractFileExt(Filename);
+    inc(i);
+  End;
+End;
+
 Function AddMoveJob(index: Integer; TargetRoot, TargetFilename: String): Boolean;
 Var
   TmpTarget, SourceName: String;
   job: TJob;
   Rootindex: Integer;
+  NeedSpace: Boolean;
 Begin
   result := false;
   Rootindex := GetRootIndexOf(TargetRoot);
@@ -716,7 +813,9 @@ Begin
     showmessage('Error, invalid target root: ' + TargetRoot + ' for ' + ExtractFileName(TargetFilename));
     exit;
   End;
-  If RootFolders[Rootindex].DiskFree <> -1 Then Begin
+  // Umbenennen innerhalb der selben Root braucht keinen Platz, -1 = Unbekannt
+  NeedSpace := (TargetRoot <> DataBase[index].Root) And (RootFolders[Rootindex].DiskFree <> -1);
+  If NeedSpace Then Begin
     If RootFolders[Rootindex].DiskFree < DataBase[index].Size Then Begin
       showmessage('Error, ' + ExtractFileName(TargetFilename) + ' will not have enough space on ' + RootFolders[Rootindex].RootLabel);
       exit;
@@ -726,7 +825,8 @@ Begin
   // Wenn es die Datei gibt und wir sie mittels Rename in unser Temp Verzeichnis
   // Schieben können, machen wir das, damit ists dann "aufgeräumter" ;)
   If FileExists(SourceName) And (JobTempFolder <> '') Then Begin
-    TmpTarget := JobTempFolder + ExtractFileName(SourceName);
+    // Gleiche Dateinamen aus unterschiedlichen Verzeichnissen dürfen sich hier nicht überschreiben (RenameFile macht das unter Linux)
+    TmpTarget := GetFreeFilename(JobTempFolder + ExtractFileName(SourceName));
     If RenameFile(SourceName, TmpTarget) Then Begin
       SourceName := TmpTarget;
     End;
@@ -739,30 +839,127 @@ Begin
   job.TargetFilename := TargetFilename;
   job.FileSize := DataBase[index].Size;
   result := AddJob(job);
-  If result Then Begin
+  If result And NeedSpace Then Begin
     RootFolders[Rootindex].DiskFree := RootFolders[Rootindex].DiskFree - job.FileSize;
   End;
+End;
+
+(*
+ * Die Datei liegt laut Datenbank schon in ihrem neuen Verzeichnis, der dazu gehörige Job wurde aber noch nicht ausgeführt
+ * -> dann bekommt einfach der Job ein neues Ziel (2 Jobs für eine Datei wären ungültig, sobald einer davon abgebrochen wird)
+ *)
+
+Function ChangePendingMoveJob(aJobIndex, index: Integer; TargetRoot, TargetFilename: String): Boolean;
+Var
+  OldRootIndex, NewRootIndex: Integer;
+  aSize: Int64;
+Begin
+  result := false;
+  aSize := PendingJobs[aJobIndex].FileSize;
+  NewRootIndex := GetRootIndexOf(TargetRoot);
+  If NewRootIndex = -1 Then Begin
+    showmessage('Error, invalid target root: ' + TargetRoot + ' for ' + ExtractFileName(TargetFilename));
+    exit;
+  End;
+  If TargetRoot <> PendingJobs[aJobIndex].TargetRoot Then Begin
+    // Der in AddMoveJob reservierte Platz muss mit umziehen
+    If (TargetRoot <> PendingJobs[aJobIndex].SourceRoot) And (RootFolders[NewRootIndex].DiskFree <> -1) Then Begin
+      If RootFolders[NewRootIndex].DiskFree < aSize Then Begin
+        showmessage('Error, ' + ExtractFileName(TargetFilename) + ' will not have enough space on ' + RootFolders[NewRootIndex].RootLabel);
+        exit;
+      End;
+      RootFolders[NewRootIndex].DiskFree := RootFolders[NewRootIndex].DiskFree - aSize;
+    End;
+    OldRootIndex := GetRootIndexOf(PendingJobs[aJobIndex].TargetRoot);
+    If (OldRootIndex <> -1) And (PendingJobs[aJobIndex].TargetRoot <> PendingJobs[aJobIndex].SourceRoot) And (RootFolders[OldRootIndex].DiskFree <> -1) Then Begin
+      RootFolders[OldRootIndex].DiskFree := RootFolders[OldRootIndex].DiskFree + aSize;
+    End;
+  End;
+  PendingJobs[aJobIndex].TargetRoot := TargetRoot;
+  PendingJobs[aJobIndex].TargetFilename := TargetFilename;
+  DataBase[index].Root := TargetRoot;
+  DataBase[index].Filename := TargetFilename;
+  RefreshDynamicContent(index);
+  DBChanged := true;
+  result := true;
+End;
+
+Function IsValidFilename(Const aFilename: String): Boolean;
+Const
+  InvalidChars = [#0..#31]{$IFDEF Windows} + ['<', '>', ':', '"', '|', '?', '*']{$ENDIF};
+Var
+  i: Integer;
+Begin
+  result := (aFilename <> '') And (pos(PathDelim + '..' + PathDelim, PathDelim + FixPathDelims(aFilename) + PathDelim) = 0); // ".." verlässt die Root
+  For i := 1 To length(aFilename) Do Begin
+    If aFilename[i] In InvalidChars Then result := false;
+  End;
+End;
+
+Function GetPendingJobOf(index: Integer): Integer;
+Var
+  i: Integer;
+Begin
+  result := -1;
+  For i := 0 To high(PendingJobs) Do Begin
+    If (PendingJobs[i].Job = jMove) And (PendingJobs[i].TargetRoot = DataBase[index].Root) And
+      (PendingJobs[i].TargetFilename = DataBase[index].Filename) Then Begin
+      // Liegt unter dem neuen Namen schon etwas, dann ist das eine fremde Datei, so lange es die Quelle noch gibt
+      If FileExists(PendingJobs[i].RealSourceFile) Or (Not FileExists(DataBase[index].Root + DataBase[index].Filename)) Then result := i;
+      exit;
+    End;
+  End;
+End;
+
+(*
+ * True, wenn beide Namen die selbe Datei meinen und sich höchstens in der Groß- / Kleinschreibung unterscheiden
+ * (Auch unter Linux gibt es Dateisysteme, denen die Schreibweise egal ist, z.B. exFAT)
+ *)
+
+Function IsSameFile(Const aFile, bFile: String): Boolean;
+{$IFDEF Unix}
+Var
+  a, b: stat;
+{$ENDIF}
+Begin
+  result := SameFileName(aFile, bFile);
+{$IFDEF Unix}
+  If (Not result) And (UTF8LowerCase(aFile) = UTF8LowerCase(bFile)) Then Begin
+    result := (fpStat(aFile, a) = 0) And (fpStat(bFile, b) = 0) And (a.st_dev = b.st_dev) And (a.st_ino = b.st_ino);
+  End;
+{$ENDIF}
 End;
 
 Function TryDoMove(index: Integer; TargetRoot, TargetFilename: String): Boolean;
 Var
   TargetFolder, SourceName, TargetName: String;
+  i: Integer;
 Begin
   result := false;
   // Sind wir mit der Aktuellen Root verbunden ?
   SourceName := DataBase[index].Root + DataBase[index].Filename;
+  If GetIndexOf(TargetRoot, TargetFilename) <> -1 Then Begin
+    ShowMessage('Error: ' + TargetRoot + TargetFilename + ' already exists.');
+    exit;
+  End;
+  i := GetPendingJobOf(index);
+  If i <> -1 Then Begin
+    result := ChangePendingMoveJob(i, index, TargetRoot, TargetFilename);
+    exit;
+  End;
   If Not FileExists(SourceName) Then Begin
     result := AddMoveJob(index, TargetRoot, TargetFilename);
     exit;
   End;
   TargetFolder := ExtractFilePath(TargetFilename);
-  // Sind wir mit dem Target Root verbunden ?
-  If Not ForceDirectories(TargetRoot + TargetFolder) Then Begin
+  // Sind wir mit dem Target Root verbunden ? (ForceDirectories alleine würde z.B. einen nicht gemounteten Mountpoint anlegen)
+  If (Not DirectoryExists(TargetRoot)) Or (Not ForceDirectories(TargetRoot + TargetFolder)) Then Begin
     result := AddMoveJob(index, TargetRoot, TargetFilename);
     exit;
   End;
   TargetName := TargetRoot + TargetFilename;
-  If GetIndexOf(TargetRoot, TargetFilename) <> -1 Then Begin
+  // Die Datei gibt es, obwohl die Datenbank sie nicht kennt -> RenameFile würde sie unter Linux einfach überschreiben
+  If FileExists(TargetName) And (Not IsSameFile(SourceName, TargetName)) Then Begin
     ShowMessage('Error: ' + TargetName + ' already exists.');
     exit;
   End;
@@ -783,38 +980,71 @@ Procedure RefreshDynamicContent(index: integer);
 Begin
   If (index < 0) Or (index > high(DataBase)) Then exit;
   DataBase[index].RootLabel := RootFolderToRootLabel(DataBase[index].Root);
-  DataBase[index].lRootlabel := lowercase(DataBase[index].RootLabel);
-  DataBase[index].lFilename := lowercase(DataBase[index].Filename);
+  // UTF8LowerCase, weil lowercase nur A..Z kann und z.B. Umlaute damit nicht gefunden werden
+  DataBase[index].lRootlabel := UTF8LowerCase(DataBase[index].RootLabel);
+  DataBase[index].lFilename := UTF8LowerCase(DataBase[index].Filename);
+End;
+
+(*
+ * True, wenn die Datei schon an ihrem Ziel ist, der Job aber noch in der Liste steht
+ * (z.B. Absturz oder Verbindungsabbruch zum Copy Commander während der Ausführung)
+ *)
+
+Function JobAlreadyDone(Const aJob: TJob): Boolean;
+Begin
+  result := (Not FileExists(aJob.RealSourceFile)) And DirectoryExists(ExtractFileDir(aJob.RealSourceFile)) And
+    FileExists(aJob.TargetRoot + aJob.TargetFilename) And (GetFileSize(aJob.TargetRoot + aJob.TargetFilename) = aJob.FileSize);
 End;
 
 Function PendingJobsDoable: integer;
 Var
   i: Integer;
-  fp: String;
 Begin
+  // Wird zyklisch aufgerufen, darf also selbst noch keine Verzeichnisse anlegen
   result := 0;
   For i := 0 To high(PendingJobs) Do Begin
-    If FileExists(PendingJobs[i].RealSourceFile) Then Begin
-      fp := ExtractFileDir(PendingJobs[i].TargetFilename);
-      If ForceDirectories(PendingJobs[i].TargetRoot + fp) Then Begin
-        inc(result);
-      End;
+    If (FileExists(PendingJobs[i].RealSourceFile) And DirectoryExists(PendingJobs[i].TargetRoot)) Or JobAlreadyDone(PendingJobs[i]) Then Begin
+      inc(result);
     End;
   End;
 End;
 
-Function ExecuteJob(Const aJob: TJob): Boolean;
+Function ExecuteJob(Const aJob: TJob; Out ErrorText: String;
+  Var CopyCommanderAvailable: Boolean): Boolean;
 Const
   maxTimeoutms = 10000;
 Var
   fp: String;
-  index, RootIndex: Integer;
+  index, RootIndex, i: Integer;
   atime: QWord;
 Begin
   result := false;
+  ErrorText := '';
+  If JobAlreadyDone(aJob) Then Begin
+    result := true;
+    exit;
+  End;
   If Not FileExists(aJob.RealSourceFile) Then exit;
+  If Not DirectoryExists(aJob.TargetRoot) Then exit;
   fp := ExtractFileDir(aJob.TargetFilename);
-  If Not ForceDirectories(aJob.TargetRoot + fp) Then exit;
+  If Not ForceDirectories(aJob.TargetRoot + fp) Then Begin
+    ErrorText := 'unable to create folder ' + aJob.TargetRoot + fp;
+    exit;
+  End;
+  // Wartet die Datei im Ziel selbst noch auf ihren Job (z.B. 2 Dateien tauschen ihre Namen), dann muss sie Platz machen
+  For i := 0 To high(PendingJobs) Do Begin
+    If (PendingJobs[i].RealSourceFile = aJob.TargetRoot + aJob.TargetFilename) And
+      (PendingJobs[i].RealSourceFile <> aJob.RealSourceFile) And FileExists(PendingJobs[i].RealSourceFile) Then Begin
+      fp := GetFreeFilename(PendingJobs[i].RealSourceFile);
+      If RenameFile(PendingJobs[i].RealSourceFile, fp) Then PendingJobs[i].RealSourceFile := fp;
+    End;
+  End;
+  // Nichts überschreiben, was inzwischen im Ziel liegt
+  If FileExists(aJob.TargetRoot + aJob.TargetFilename) And
+    (Not IsSameFile(aJob.RealSourceFile, aJob.TargetRoot + aJob.TargetFilename)) Then Begin
+    ErrorText := aJob.TargetRoot + aJob.TargetFilename + ' already exists';
+    exit;
+  End;
   // Der Einfacher Fall, wir können verschieben
   If RenameFile(ajob.RealSourceFile, aJob.TargetRoot + aJob.TargetFilename) Then Begin
     result := true;
@@ -823,21 +1053,22 @@ Begin
   // Past die Datei überhaupt auf das Zielverzeichnis ?
   RootIndex := GetRootIndexOf(aJob.TargetRoot);
   If RootIndex = -1 Then Begin
-    showmessage('Error, invalid target root for: ' + ExtractFileName(aJob.TargetFilename));
+    ErrorText := 'invalid target root folder ' + aJob.TargetRoot;
     exit;
   End;
   // Sollte eigentlich nicht vorkommen, schadet aber auch nicht..
-  If RootFolders[RootIndex].DiskFree = 0 Then RootFolders[RootIndex].DiskFree := GetDiskFree(RootFolders[RootIndex].RootFolder);
+  If RootFolders[RootIndex].DiskFree <= 0 Then RootFolders[RootIndex].DiskFree := GetDiskFree(RootFolders[RootIndex].RootFolder);
   // Prüfen ob die Datei überhaupt "Platz" hat ;)
   If aJob.FileSize > RootFolders[RootIndex].DiskFree Then Begin
-    showmessage('Error, not enough free diskspace on ' + RootFolders[RootIndex].RootLabel + ' to store: ' + ExtractFileName(aJob.TargetFilename));
+    ErrorText := 'not enough free diskspace on ' + RootFolders[RootIndex].RootLabel;
     exit;
   End;
   // 1. Check if Copy Commander is Running
   If Not isCopyCommanderRestAPIRunning(CopyCommanderIP, CopyCommanderPort) Then Begin
     // 1.5 Start Copy Commander
-    If Not StartCopyCommander(CopyCommanderCmd) Then Begin
-      showmessage('Error, unable to start copycommander2');
+    If CopyCommanderAvailable Then CopyCommanderAvailable := StartCopyCommander(CopyCommanderCmd);
+    If Not CopyCommanderAvailable Then Begin
+      ErrorText := 'CopyCommander2 is not available (see settings)';
       exit;
     End;
     // Try maxTimeoutms long to access to copycommander before throwing a error message
@@ -845,11 +1076,15 @@ Begin
     While atime + maxTimeoutms > GetTickCount64 Do Begin
       If isCopyCommanderRestAPIRunning(CopyCommanderIP, CopyCommanderPort) Then Begin
         atime := GetTickCount64 - maxTimeoutms;
+      End
+      Else Begin
+        Delay(50);
       End;
     End;
     // 1.75 Check if Copy Commander is Running -> Not Error
     If Not isCopyCommanderRestAPIRunning(CopyCommanderIP, CopyCommanderPort) Then Begin
-      showmessage('Error, copycommander2 does not respond on API');
+      ErrorText := 'CopyCommander2 does not respond on API (is it started with -enablerest -restport=' + inttostr(CopyCommanderPort) + ' ?)';
+      CopyCommanderAvailable := false;
       exit;
     End;
   End;
@@ -857,20 +1092,23 @@ Begin
   Case aJob.Job Of
     jMove: Begin
         // Der Copy Commander hat behauptet, dass es geklappt hat
+        ErrorText := 'CopyCommander2 was not able to move the file';
         If Not CopyCommanderMoveFile(aJob.RealSourceFile, aJob.TargetRoot + aJob.TargetFilename) Then exit;
         // Das Prüfen wir hier noch mal Explizit
         If Not FileExists(aJob.TargetRoot + aJob.TargetFilename) Then exit;
         // Explizit auch die Dateigröße Prüfen !
         index := GetIndexOf(aJob.TargetRoot, aJob.TargetFilename);
+        ErrorText := 'the file is not in the database';
         If index = -1 Then exit;
         If GetFileSize(aJob.TargetRoot + aJob.TargetFilename) <> DataBase[index].Size Then Begin
-          Showmessage('Error, during file moving, please check validity of file: ' + aJob.TargetRoot + aJob.TargetFilename);
+          ErrorText := 'wrong file size, please check validity of file: ' + aJob.TargetRoot + aJob.TargetFilename;
           exit;
         End;
+        ErrorText := '';
         result := true;
       End;
   Else Begin
-      showmessage('Error, ' + JobDetailToString(aJob.Job) + ' not implemented in ufilechecker.ExecuteJob.');
+      ErrorText := JobDetailToString(aJob.Job) + ' not implemented in ufilechecker.ExecuteJob.';
       exit;
     End;
   End;
@@ -890,7 +1128,7 @@ Begin
   Availables := Nil;
   setlength(Availables, length(AvailableRoots));
   For i := 0 To high(AvailableRoots) Do Begin
-    Availables[i] := LowerCase(AvailableRoots[i]);
+    Availables[i] := UTF8LowerCase(AvailableRoots[i]);
   End;
   setlength(result, length(DataBase));
   cnt := 0;
@@ -992,17 +1230,27 @@ Var
   d: Tdecompressionstream;
   i64: Int64;
 Begin
+  result := Nil;
+  d := Nil;
   m := TMemoryStream.Create;
-  m.LoadFromFile(Filename);
-  i64 := 0;
-  m.read(i64, sizeof(i64));
-  d := Tdecompressionstream.create(m);
   mdest := TMemoryStream.Create;
-  mdest.CopyFrom(d, i64);
+  Try
+    m.LoadFromFile(Filename);
+    i64 := 0;
+    m.read(i64, sizeof(i64));
+    If i64 <= 0 Then Raise Exception.Create('Error, invalid file.');
+    d := Tdecompressionstream.create(m);
+    mdest.CopyFrom(d, i64);
+    mdest.Position := 0;
+    result := TStringList.Create;
+    result.LoadFromStream(mdest);
+  Except
+    // Keine gültige Datei
+    result.free;
+    result := Nil;
+  End;
   d.free;
-  result := TStringList.Create;
-  mdest.Position := 0;
-  result.LoadFromStream(mdest);
+  m.free;
   mdest.free;
 End;
 

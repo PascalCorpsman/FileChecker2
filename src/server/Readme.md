@@ -12,7 +12,11 @@ Port=443
 Certificate=server.crt
 PrivateKey=server.key
 
-[User]
+[Client]
+Count=1
+ID0=Filechecker
+
+[ClientUser0]
 Count=1
 Name0=Admin
 PW0=1234
@@ -23,7 +27,9 @@ Rights0=255
 | --- | --- |
 | Port | TCP-Port where the server should listen
 | Certificate, PrivateKey | Optional key pair created with command below
-| Count | Number of registered users, need to be at least 1
+| [Client] Count | Number of client applications, that are allowed to use this server
+| ID\<number> | ID of client application with \<number> + 1, the Filechecker client always uses "Filechecker"
+| [ClientUser\<number>] Count | Number of registered users for client application \<number> + 1, need to be at least 1
 | Name\<number> | Name of user with \<number> + 1
 | PW\<number> | Cleartext password of user with \<number> + 1
 | Rights\<number> | Bitwise encoded rights for user with \<number> + 1 (see below table)
@@ -35,6 +41,9 @@ openssl req -x509 -newkey rsa:2048 -nodes \
   -out server.crt \
   -days 365
 ```
+
+The server (and the client) need the OpenSSL libraries. If the log shows "Could not initialize OpenSSL library.", these are missing or have a version, that is not known by your FPC version (FPC 3.2.2 e.g. does not look for libssl.so.3, a symlink libssl.so -> libssl.so.3 in the library path helps).
+
 ### User rights
 By default all users have the following rights:
 - Right to request a challenge (needed to log in)

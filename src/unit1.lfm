@@ -6,18 +6,26 @@ object Form1: TForm1
   Caption = 'Form1'
   ClientHeight = 600
   ClientWidth = 800
+  KeyPreview = True
   Position = poScreenCenter
   LCLVersion = '5.99.0.0'
   OnCloseQuery = FormCloseQuery
   OnCreate = FormCreate
+  OnKeyDown = FormKeyDown
   OnShow = FormShow
   object SpeedButton2: TSpeedButton
-    Left = 760
+    AnchorSideRight.Control = Owner
+    AnchorSideRight.Side = asrBottom
+    Left = 708
     Height = 32
-    Hint = 'Settings'
+    Hint = 'Settings: root folders, CopyCommander2, server (F12)'
     Top = 8
-    Width = 32
+    Width = 84
     Anchors = [akTop, akRight]
+    AutoSize = True
+    BorderSpacing.Right = 8
+    Caption = 'Settings'
+    Constraints.MinHeight = 32
     Images = ImageList1
     ImageIndex = 0
     ShowHint = True
@@ -71,19 +79,31 @@ object Form1: TForm1
     Anchors = [akTop, akLeft, akRight, akBottom]
     ItemHeight = 0
     MultiSelect = True
+    ParentShowHint = False
     PopupMenu = PopupMenu1
+    ShowHint = True
+    Style = lbOwnerDrawFixed
     TabOrder = 1
     TopIndex = -1
+    OnContextPopup = ListBox1ContextPopup
     OnDblClick = ListBox1DblClick
+    OnDrawItem = ListBox1DrawItem
     OnKeyDown = ListBox1KeyDown
+    OnResize = ListBox1Resize
+    OnShowHint = ListBox1ShowHint
   end
   object SpeedButton3: TSpeedButton
-    Left = 640
+    AnchorSideRight.Control = SpeedButton5
+    Left = 492
     Height = 32
-    Hint = 'Search / Update Root folders'
+    Hint = 'Scan root folders and update the database (F5)'
     Top = 8
-    Width = 32
+    Width = 64
     Anchors = [akTop, akRight]
+    AutoSize = True
+    BorderSpacing.Right = 4
+    Caption = 'Scan'
+    Constraints.MinHeight = 32
     Images = ImageList1
     ImageIndex = 1
     ShowHint = True
@@ -91,12 +111,17 @@ object Form1: TForm1
     OnClick = SpeedButton3Click
   end
   object SpeedButton4: TSpeedButton
-    Left = 720
+    AnchorSideRight.Control = SpeedButton2
+    Left = 640
     Height = 32
-    Hint = 'Sync database with server'
+    Hint = 'Sync database with server or file (F9)'
     Top = 8
-    Width = 32
+    Width = 64
     Anchors = [akTop, akRight]
+    AutoSize = True
+    BorderSpacing.Right = 4
+    Caption = 'Sync'
+    Constraints.MinHeight = 32
     Images = ImageList1
     ImageIndex = 5
     ShowHint = True
@@ -104,12 +129,17 @@ object Form1: TForm1
     OnClick = SpeedButton4Click
   end
   object SpeedButton5: TSpeedButton
-    Left = 680
+    AnchorSideRight.Control = SpeedButton4
+    Left = 560
     Height = 32
-    Hint = 'Try to process pending jobs'
+    Hint = 'Show / process pending jobs (F7)'
     Top = 8
-    Width = 32
+    Width = 76
     Anchors = [akTop, akRight]
+    AutoSize = True
+    BorderSpacing.Right = 4
+    Caption = 'Jobs'
+    Constraints.MinHeight = 32
     Images = ImageList1
     ImageIndex = 6
     ShowHint = True
@@ -117,12 +147,14 @@ object Form1: TForm1
     OnClick = SpeedButton5Click
   end
   object ComboBox1: TComboBox
+    AnchorSideRight.Control = SpeedButton3
     Left = 8
     Height = 30
-    Hint = 'Search with the following patterns:'#10'*'#10'<filename>'#10'<root>:*'#10'<root>:<filename>'#10'comment:*'#10'comment:<text>'#10#10'Press "Return" to permanently store your search in the history.'
+    Hint = 'Search with the following patterns:'#10'*'#10'<filename>'#10'<root>:*'#10'<root>:<filename>'#10'comment:*'#10'comment:<text>'#10'cat:*'#10'cat:<category>'#10#10'Press "Return" to permanently store your search in the history.'
     Top = 12
-    Width = 624
+    Width = 476
     Anchors = [akTop, akLeft, akRight]
+    BorderSpacing.Right = 8
     ItemHeight = 0
     ParentShowHint = False
     ShowHint = True
@@ -130,6 +162,67 @@ object Form1: TForm1
     Text = 'ComboBox1'
     OnChange = ComboBox1Change
     OnKeyDown = ComboBox1KeyDown
+  end
+  object Panel1: TPanel
+    Left = 8
+    Height = 520
+    Top = 48
+    Width = 784
+    Anchors = [akTop, akLeft, akRight, akBottom]
+    BevelOuter = bvNone
+    BorderStyle = bsSingle
+    ClientHeight = 516
+    ClientWidth = 780
+    Color = clWindow
+    ParentBackground = False
+    ParentColor = False
+    TabOrder = 2
+    Visible = False
+    object Label1: TLabel
+      AnchorSideLeft.Control = Panel1
+      AnchorSideLeft.Side = asrCenter
+      AnchorSideBottom.Control = Label2
+      Left = 369
+      Height = 16
+      Top = 230
+      Width = 42
+      Anchors = [akLeft, akBottom]
+      BorderSpacing.Bottom = 12
+      Caption = 'Label1'
+      Font.Color = clWindowText
+      Font.Style = [fsBold]
+      ParentColor = False
+      ParentFont = False
+    end
+    object Label2: TLabel
+      AnchorSideLeft.Control = Panel1
+      AnchorSideLeft.Side = asrCenter
+      AnchorSideTop.Control = Panel1
+      AnchorSideTop.Side = asrCenter
+      Left = 369
+      Height = 16
+      Top = 250
+      Width = 42
+      Caption = 'Label2'
+      Font.Color = clWindowText
+      ParentColor = False
+      ParentFont = False
+    end
+    object Button1: TButton
+      AnchorSideLeft.Control = Panel1
+      AnchorSideLeft.Side = asrCenter
+      AnchorSideTop.Control = Label2
+      AnchorSideTop.Side = asrBottom
+      Left = 353
+      Height = 32
+      Top = 282
+      Width = 75
+      AutoSize = True
+      BorderSpacing.Top = 16
+      BorderSpacing.InnerBorder = 6
+      Caption = 'Button1'
+      TabOrder = 0
+    end
   end
   object ImageList1: TImageList
     Left = 64
@@ -413,8 +506,14 @@ object Form1: TForm1
   end
   object PopupMenu1: TPopupMenu
     Images = ImageList1
+    OnPopup = PopupMenu1Popup
     Left = 64
     Top = 128
+    object MenuItem6: TMenuItem
+      Caption = 'Details .. (Return)'
+      ImageIndex = 1
+      OnClick = ListBox1DblClick
+    end
     object MenuItem3: TMenuItem
       Caption = 'Rename (F2)'
       ImageIndex = 9
@@ -426,7 +525,7 @@ object Form1: TForm1
       OnClick = MenuItem1Click
     end
     object MenuItem4: TMenuItem
-      Caption = 'Delete file (F8)'
+      Caption = 'Delete files .. (Del, F8)'
       ImageIndex = 12
       OnClick = MenuItem4Click
     end
@@ -442,7 +541,7 @@ object Form1: TForm1
       Caption = '-'
     end
     object MenuItem5: TMenuItem
-      Caption = 'Categories'
+      Caption = 'Categories ..'
       OnClick = MenuItem5Click
     end
   end

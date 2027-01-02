@@ -38,6 +38,7 @@ Type
     Procedure Button1Click(Sender: TObject);
     Procedure Button2Click(Sender: TObject);
     Procedure Button5Click(Sender: TObject);
+    Procedure FormCloseQuery(Sender: TObject; Var CanClose: Boolean);
     Procedure FormCreate(Sender: TObject);
     Procedure FormResize(Sender: TObject);
     Procedure SpeedButton1Click(Sender: TObject);
@@ -47,6 +48,10 @@ Type
     CopyList, Dellist: TFileList;
     RenameList: TRenameList;
     info: TReportInfos;
+    fScanning, fAbort: Boolean;
+    Procedure ClearResults();
+    Procedure EnableControls();
+    Function ScanRootFolder(Const aRoot: TRootFolder; Const Progress: String): TFileList;
     Procedure GenerateResults();
     Procedure CleanFromRoots(Var alist: TFileList); overload;
     Procedure CleanFromRoots(Var alist: TRenameList); overload;
@@ -62,7 +67,40 @@ Implementation
 
 {$R *.lfm}
 
-Uses unit8;
+Uses LCLType, unit8;
+
+Type
+
+  (*
+   * Das Scannen großer (Netzwerk) Laufwerke dauert Minuten, in der Zeit soll der Dialog bedienbar bleiben.
+   *)
+
+  { TScanThread }
+
+  TScanThread = Class(TThread)
+  private
+    fRoot: TRootFolder;
+  protected
+    Procedure Execute; override;
+  public
+    Buffer: TFileList;
+    Constructor Create(Const aRoot: TRootFolder);
+  End;
+
+{ TScanThread }
+
+Constructor TScanThread.Create(Const aRoot: TRootFolder);
+Begin
+  Buffer := Nil;
+  fRoot := aRoot;
+  FreeOnTerminate := false;
+  Inherited Create(false);
+End;
+
+Procedure TScanThread.Execute;
+Begin
+  ScanDirToBuffer(fRoot.RootFolder, fRoot.Excludes, Buffer);
+End;
 
 { TForm3 }
 
@@ -76,7 +114,12 @@ End;
 
 Procedure TForm3.FormResize(Sender: TObject);
 Begin
-  label1.top := Button1.Top + Button1.Height + 8;
+  If Button1.Visible Then Begin
+    label1.top := Button1.Top + Button1.Height + 8;
+  End
+  Else Begin
+    label1.top := CheckListBox1.Top;
+  End;
 End;
 
 Procedure TForm3.SpeedButton1Click(Sender: TObject);
@@ -142,39 +185,154 @@ Var
 
 
 Var
-  found, i: Integer;
+  cnt, index, i: Integer;
   Roots: TStringArray;
 Begin
-  MergedBuffers := Nil;
-  Buffer := Nil;
-  // TODO: Prüfen ob es PendingJobs gibt, welche als Target ein gewähltes Root folder haben
-  //       \-> Wenn Ja, abfragen ob vorher diese Jobs abgearbeitet werden sollen ..
-
-  // Scan
-  For i := 0 To CheckListBox1.Items.count - 1 Do Begin
-    If CheckListBox1.Checked[i] Then Begin
-      Label1.Caption := 'Scan: ' + CheckListBox1.Items[i] + '...';
-      Application.ProcessMessages;
-      ScanDirToBuffer(RootFolders[i].RootFolder, RootFolders[i].Excludes, Buffer);
-      MergeBuffers(RootFolders[i].RootFolder);
-    End;
-  End;
-  found := length(MergedBuffers);
-  Label1.Caption := format('Found %d files..', [found]);
-  Application.ProcessMessages;
-  If found = 0 Then Begin
-    ShowMessage('Nothing found, skip now.');
+  If fScanning Then Begin
+    // Während des Scans ist der Button der "Cancel" Button
+    fAbort := true;
     exit;
   End;
+  ClearResults();
+  MergedBuffers := Nil;
   Roots := Nil;
-  For i := 0 To CheckListBox1.Items.Count - 1 Do Begin
-    If CheckListBox1.Checked[i] Then Begin
-      setlength(Roots, high(Roots) + 2);
-      Roots[high(Roots)] := CheckListBox1.Items[i];
+  // Die Datenbank kennt schon das Ergebnis der offenen Jobs, auf der Platte ist aber noch der alte Stand
+  cnt := 0;
+  For i := 0 To high(PendingJobs) Do Begin
+    For index := 0 To CheckListBox1.Items.count - 1 Do Begin
+      If CheckListBox1.Checked[index] And ((PendingJobs[i].TargetRoot = RootFolders[index].RootFolder) Or
+        (PendingJobs[i].SourceRoot = RootFolders[index].RootFolder)) Then Begin
+        inc(cnt);
+        break;
+      End;
     End;
   End;
+  If cnt <> 0 Then Begin
+    If Application.MessageBox(pchar(format('There are %d pending jobs for the selected root folders, their files will be shown as changed.' + LineEnding +
+      'It is recommended to execute the jobs first. Scan anyway ?', [cnt])), 'Warning', MB_ICONWARNING Or MB_YESNO) <> ID_YES Then exit;
+  End;
+
+  // Scan
+  cnt := 0;
+  For i := 0 To CheckListBox1.Items.count - 1 Do Begin
+    If CheckListBox1.Checked[i] Then inc(cnt);
+  End;
+  index := 0;
+  fAbort := false;
+  fScanning := true;
+  EnableControls();
+  Try
+    For i := 0 To CheckListBox1.Items.count - 1 Do Begin
+      If CheckListBox1.Checked[i] Then Begin
+        inc(index);
+        Buffer := ScanRootFolder(RootFolders[i], format('Scan %d of %d: %s, %d files found so far', [index, cnt, RootFolders[i].RootLabel, length(MergedBuffers)]));
+        If fAbort Then break;
+        // Wurde der Datenträger während des Scans entfernt, fehlt ein Teil der Dateien -> diese würden alle als gelöscht gelten
+        If Not DirectoryExists(RootFolders[i].RootFolder) Then Begin
+          showmessage(format('Error, "%s" was disconnected during the scan, it will be ignored.', [RootFolders[i].RootLabel]));
+          Continue;
+        End;
+        // Typisch für einen nicht eingehängten Datenträger, dessen Mountpoint es aber gibt
+        If (Buffer = Nil) And (DataBaseFilesAsTFileList([RootFolders[i].RootLabel]) <> Nil) Then Begin
+          If Application.MessageBox(pchar(format('No files found in "%s", but the database contains %d files of it.' + LineEnding +
+            'Is the disk connected ?' + LineEnding + LineEnding +
+            'Press yes to handle all these files as deleted, no to ignore this root folder.',
+            [RootFolders[i].RootLabel, length(DataBaseFilesAsTFileList([RootFolders[i].RootLabel]))])),
+            'Warning', MB_ICONWARNING Or MB_YESNO Or MB_DEFBUTTON2) <> ID_YES Then Continue;
+        End;
+        setlength(Roots, high(Roots) + 2);
+        Roots[high(Roots)] := RootFolders[i].RootLabel;
+        MergeBuffers(RootFolders[i].RootFolder);
+      End;
+    End;
+  Finally
+    fScanning := false;
+    EnableControls();
+  End;
+  If fAbort Then Begin
+    Label1.Caption := 'Scan canceled.';
+    exit;
+  End;
+  If Roots = Nil Then Begin
+    Label1.Caption := 'Nothing scanned.';
+    exit;
+  End;
+  Label1.Caption := format('Found %d files..', [length(MergedBuffers)]);
   DataBaseFiles := DataBaseFilesAsTFileList(Roots);
   GenerateResults();
+End;
+
+(*
+ * Bei fAbort ist das Ergebnis immer Nil, der Thread läuft dann noch bis zu seinem Ende weiter, das stört aber niemanden.
+ *)
+
+Function TForm3.ScanRootFolder(Const aRoot: TRootFolder; Const Progress: String): TFileList;
+Var
+  t: TScanThread;
+  Start: QWord;
+Begin
+  result := Nil;
+  Start := GetTickCount64;
+  t := TScanThread.Create(aRoot);
+  While (Not t.Finished) And (Not fAbort) Do Begin
+    Label1.Caption := format('%s ... (%d s)', [Progress, (GetTickCount64 - Start) Div 1000]);
+    Application.ProcessMessages;
+    sleep(20);
+  End;
+  If fAbort Then Begin
+    If t.Finished Then Begin
+      t.free;
+    End
+    Else Begin
+      t.FreeOnTerminate := true;
+    End;
+    exit;
+  End;
+  If assigned(t.FatalException) Then Begin
+    showmessage('Error, during scan of "' + aRoot.RootLabel + '": ' + Exception(t.FatalException).Message);
+    fAbort := true;
+  End
+  Else Begin
+    result := t.Buffer;
+  End;
+  t.free;
+End;
+
+Procedure TForm3.ClearResults;
+Begin
+  RenameList := Nil;
+  CopyList := Nil;
+  Dellist := Nil;
+  info.RenameInfo := '';
+  info.CopyInfo := '';
+  info.DelInfo := '';
+  EnableControls();
+End;
+
+Procedure TForm3.EnableControls;
+Var
+  b: Boolean;
+Begin
+  b := (Not fScanning) And (assigned(RenameList) Or assigned(CopyList) Or assigned(Dellist));
+  Button2.Enabled := b;
+  Button5.Enabled := b;
+  SpeedButton1.Enabled := b;
+  Button4.Enabled := Not fScanning;
+  CheckListBox1.Enabled := Not fScanning;
+  If fScanning Then Begin
+    Button1.Caption := 'Cancel';
+  End
+  Else Begin
+    Button1.Caption := 'Scan';
+  End;
+End;
+
+Procedure TForm3.FormCloseQuery(Sender: TObject; Var CanClose: Boolean);
+Begin
+  If fScanning Then Begin
+    fAbort := true;
+    CanClose := false;
+  End;
 End;
 
 Procedure TForm3.Button2Click(Sender: TObject);
@@ -237,7 +395,9 @@ Begin
   End;
   SortFileList(DataBase);
   DBChanged := true;
-  showmessage('Done.');
+  Label1.Caption := format('Done, the database is up to date: %d files renamed, %d added, %d deleted.', [length(RenameList), length(CopyList), length(Dellist)]);
+  // Die Listen sind nun abgearbeitet, ein 2. Klick würde sonst alles noch mal eintragen
+  ClearResults();
 End;
 
 Procedure TForm3.Button5Click(Sender: TObject);
@@ -251,19 +411,25 @@ End;
 Procedure TForm3.Init;
 Var
   i: Integer;
+  online: Boolean;
+  s: String;
 Begin
   MergedBuffers := Nil;
   //  fDataSet := Nil;
-  RenameList := Nil;
-  CopyList := Nil;
-  Dellist := Nil;
-  info.RenameInfo := '';
-  info.CopyInfo := '';
-  info.DelInfo := '';
+  caption := 'Scan root folders';
+  CheckListBox1.Visible := true;
+  Button1.Visible := true;
+  Button1.Default := true;
+  FormResize(Nil);
+  ClearResults();
   CheckListBox1.Clear;
   For i := 0 To high(RootFolders) Do Begin
-    CheckListBox1.Items.Add(RootFolders[i].RootLabel);
-    CheckListBox1.Checked[i] := DirectoryExists(RootFolders[i].RootFolder);
+    online := DirectoryExists(RootFolders[i].RootFolder);
+    s := RootFolders[i].RootLabel + ': ' + RootFolders[i].RootFolder;
+    If Not online Then s := s + ' (offline)';
+    CheckListBox1.Items.Add(s);
+    CheckListBox1.Checked[i] := online;
+    CheckListBox1.ItemEnabled[i] := online;
   End;
   Label1.Caption := '';
 End;
@@ -271,6 +437,12 @@ End;
 Procedure TForm3.GenerateResultsWith(RemoteDatabaseName: String;
   Const aDataBaseFiles, aMergedBuffers: TFileList);
 Begin
+  // Hier gibt es nichts zu scannen
+  caption := 'Compare databases';
+  CheckListBox1.Visible := false;
+  Button1.Visible := false;
+  Button1.Default := false;
+  FormResize(Nil);
   Label1.Caption := 'Diff ' + RemoteDatabaseName + ' to actual database:';
   DataBaseFiles := aDataBaseFiles;
   MergedBuffers := aMergedBuffers;
@@ -280,13 +452,15 @@ Begin
 End;
 
 Procedure TForm3.GenerateResults;
+Var
+  Duplicates: String;
 Begin
   RenameList := Nil;
   CopyList := Nil;
   Dellist := Nil;
   udirsync.SortFileList(MergedBuffers);
   udirsync.SortFileList(DataBaseFiles);
-  GenerateJobLists('', '', MergedBuffers, DataBaseFiles, RenameList, CopyList, Dellist, false, true);
+  Duplicates := GenerateJobLists('', '', MergedBuffers, DataBaseFiles, RenameList, CopyList, Dellist, false, true);
   // Die Roots müssen nun wieder "raus"
   CleanFromRoots(CopyList);
   CleanFromRoots(Dellist);
@@ -306,6 +480,11 @@ Begin
       , length(DelList), FileSizeToString(FileListToSize(DelList))
       , (length(MergedBuffers) - (length(CopyList) + length(RenameList)))
       ]);
+  If (Duplicates <> '') And assigned(RenameList) Then Begin
+    // Umbenannte Dateien werden nur an ihrer Größe erkannt
+    Label1.Caption := Label1.Caption + 'Some files have the same size, please check the renamed files via "Explore lists".';
+  End;
+  EnableControls();
 End;
 
 Procedure TForm3.CleanFromRoots(Var alist: TFileList);

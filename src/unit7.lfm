@@ -76,7 +76,9 @@ object Form7: TForm7
     Top = 272
     Width = 784
     Anchors = [akLeft, akRight, akBottom]
+    Cancel = True
     Caption = 'Close'
+    Default = True
     ModalResult = 1
     TabOrder = 1
   end

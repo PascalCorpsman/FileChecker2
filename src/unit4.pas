@@ -35,6 +35,8 @@ Type
     CheckListBox1: TCheckListBox;
     ComboBox2: TComboBox;
     Edit1: TEdit;
+    Label1: TLabel;
+    Label2: TLabel;
     StringGrid1: TStringGrid;
     Procedure Button1Click(Sender: TObject);
     Procedure Button2Click(Sender: TObject);
@@ -99,6 +101,8 @@ End;
 Procedure TForm4.FormCreate(Sender: TObject);
 Begin
   caption := 'Move';
+  Constraints.MinHeight := Height;
+  Constraints.MinWidth := Width;
 End;
 
 Procedure TForm4.FormShow(Sender: TObject);
@@ -127,20 +131,26 @@ End;
 
 Procedure TForm4.Button3Click(Sender: TObject);
 Var
-  i, removerscnt, j: Integer;
+  i, removerscnt, j, cnt: Integer;
   s, SourceFolder: String;
   removers: TIntegers;
   SourceFolders: TStringArray;
-  sl: TStringList;
 Begin
   // Do it
+  If ComboBox2.ItemIndex = -1 Then exit;
+  If (Not CheckBox1.Checked) And (Edit1.text <> '') And (Not IsValidFilename(Edit1.text)) Then Begin
+    showmessage('Error, "' + Edit1.text + '" is not a valid folder name.');
+    exit;
+  End;
   removers := Nil;
   SourceFolders := Nil;
   setlength(removers, CheckListBox1.Items.Count);
   removerscnt := 0;
+  cnt := 0;
   CheckListBox1.Items.BeginUpdate;
   For i := 0 To CheckListBox1.Items.Count - 1 Do Begin
     If CheckListBox1.Checked[i] Then Begin
+      inc(cnt);
       If CheckBox1.Checked Then Begin
         s := ExtractFilePath(DataBase[fFiles[i]].Filename);
       End
@@ -164,7 +174,7 @@ Begin
   For i := removerscnt - 1 Downto 0 Do Begin
     // ggf. Leere Verzeichnisse löschen
     CheckListBox1.Items.Delete(removers[i]);
-    For j := i To high(fFiles) - 1 Do Begin
+    For j := removers[i] To high(fFiles) - 1 Do Begin
       fFiles[j] := fFiles[j + 1];
     End;
     setlength(fFiles, high(fFiles));
@@ -188,16 +198,17 @@ Begin
     End;
   End;
   CheckListBox1.Items.EndUpdate;
+  If cnt = 0 Then showmessage('No files selected.');
   // Nichts mehr da -> Raus
   If CheckListBox1.Items.Count = 0 Then Button4.Click;
 End;
 
 Procedure TForm4.CheckBox1Click(Sender: TObject);
 Begin
-  If CheckBox1.Checked Then Begin
-    edit1.text := '';
-    StringGrid1.RowCount := 0;
-  End;
+  // Die Eingaben bleiben stehen, falls der User es sich noch mal anders überlegt
+  Edit1.Enabled := Not CheckBox1.Checked;
+  Label2.Enabled := Not CheckBox1.Checked;
+  StringGrid1.Enabled := Not CheckBox1.Checked;
 End;
 
 Procedure TForm4.Edit1Change(Sender: TObject);
@@ -207,7 +218,6 @@ Var
   b: Boolean;
 Begin
   s := lowercase(Edit1.text);
-  If s = '' Then exit;
   StringGrid1.BeginUpdate;
   s2 := StringReplace(s, ' ', '_', [rfReplaceAll]);
   If s = '' Then Begin
@@ -246,6 +256,7 @@ Procedure TForm4.Init(Const Selection: TIntegers);
 Var
   i: Integer;
   Filedir, lf, af: String;
+  sl: TStringList;
 Begin
   faRow := -1;
   CheckBox1.Checked := false;
@@ -254,7 +265,8 @@ Begin
   For i := 0 To high(RootFolders) Do Begin
     ComboBox2.Items.Add(RootFolders[i].RootLabel);
   End;
-  ComboBox2.ItemIndex := 0; // TODO: ggf einen besseren Index wählen..
+  // Meistens soll nur das Verzeichnis geändert werden, also ist die aktuelle Root die beste Vorauswahl
+  ComboBox2.ItemIndex := max(0, GetRootIndexOf(DataBase[Selection[0]].Root));
 
   // Die Dateien, welche es zu verschieben gillt
   CheckListBox1.Clear;
@@ -263,19 +275,26 @@ Begin
     CheckListBox1.Items.Add(DataBase[fFiles[i]].RootLabel + ': ' + DataBase[fFiles[i]].Filename);
     CheckListBox1.Checked[i] := true;
   End;
-  StringGrid1.BeginUpdate;
-  StringGrid1.RowCount := 0;
-  //  StringGrid1.Cells[0, 0] := '';
+  // Jedes Verzeichnis nur ein mal (Unterverzeichnisse liegen in der Datenbank zwischen den Dateien des Verzeichnisses)
+  sl := TStringList.Create;
+  sl.CaseSensitive := true;
+  sl.Sorted := true;
+  sl.Duplicates := dupIgnore;
   lf := '';
   For i := 0 To high(DataBase) Do Begin
     af := ExtractFilePath(DataBase[i].Filename);
     If lf <> af Then Begin
-      StringGrid1.RowCount := StringGrid1.RowCount + 1;
-      StringGrid1.Cells[0, StringGrid1.RowCount - 1] := af;
+      sl.Add(af);
       lf := af;
     End;
   End;
+  StringGrid1.BeginUpdate;
+  StringGrid1.RowCount := sl.Count;
+  For i := 0 To sl.Count - 1 Do Begin
+    StringGrid1.Cells[0, i] := sl[i];
+  End;
   StringGrid1.EndUpdate();
+  sl.free;
   StringGrid1.AutoSizeColumns;
   // das muss nach dem Befüllen der Stringgrid sein !
   Filedir := ExtractFileDir(DataBase[fFiles[0]].Filename);

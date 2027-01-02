@@ -15,7 +15,9 @@ object Form11: TForm11
     Top = 296
     Width = 506
     Anchors = [akLeft, akRight, akBottom]
+    Cancel = True
     Caption = 'OK'
+    Default = True
     ModalResult = 1
     TabOrder = 0
   end

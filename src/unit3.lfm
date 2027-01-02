@@ -1,13 +1,14 @@
 object Form3: TForm3
   Left = 324
-  Height = 362
+  Height = 386
   Top = 130
   Width = 705
   Caption = 'Form3'
-  ClientHeight = 362
+  ClientHeight = 386
   ClientWidth = 705
   Position = poScreenCenter
   LCLVersion = '4.99.0.0'
+  OnCloseQuery = FormCloseQuery
   OnCreate = FormCreate
   OnResize = FormResize
   object CheckListBox1: TCheckListBox
@@ -27,6 +28,7 @@ object Form3: TForm3
     Width = 688
     Anchors = [akLeft, akRight, akBottom]
     Caption = 'Scan'
+    Default = True
     TabOrder = 1
     OnClick = Button1Click
   end
@@ -40,37 +42,38 @@ object Form3: TForm3
   object Button2: TButton
     Left = 8
     Height = 25
-    Top = 288
+    Top = 312
     Width = 688
-    Anchors = [akLeft, akBottom]
+    Anchors = [akLeft, akRight, akBottom]
     Caption = 'Apply changes to database'
-    TabOrder = 2
+    TabOrder = 3
     OnClick = Button2Click
   end
   object Button4: TButton
     Left = 8
     Height = 25
-    Top = 328
+    Top = 352
     Width = 688
     Anchors = [akLeft, akRight, akBottom]
+    Cancel = True
     Caption = 'Close'
     ModalResult = 1
-    TabOrder = 3
+    TabOrder = 4
   end
   object Button5: TButton
     Left = 8
     Height = 25
-    Top = 256
+    Top = 280
     Width = 536
     Anchors = [akLeft, akRight, akBottom]
-    Caption = 'Export litsts ..'
-    TabOrder = 4
+    Caption = 'Export lists ...'
+    TabOrder = 2
     OnClick = Button5Click
   end
   object SpeedButton1: TSpeedButton
     Left = 552
     Height = 25
-    Top = 256
+    Top = 280
     Width = 144
     Anchors = [akRight, akBottom]
     Caption = 'Explore lists ...'
@@ -81,6 +84,7 @@ object Form3: TForm3
   object SaveDialog1: TSaveDialog
     DefaultExt = '.csv'
     Filter = 'CommaSeparatedFile|*.csv|All|*'
+    Options = [ofOverwritePrompt, ofEnableSizing, ofViewDetail]
     Left = 240
     Top = 48
   end

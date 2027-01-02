@@ -19,7 +19,7 @@ Unit Unit7;
 Interface
 
 Uses
-  Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls, ufilechecker;
+  Classes, SysUtils, Forms, Controls, Graphics, Dialogs, StdCtrls, ufilechecker, udirsync;
 
 Type
 
@@ -39,6 +39,7 @@ Type
     fJobs: Array Of TGroupBox;
     fJobCancelButtons: Array Of TButton;
 
+    Procedure RefreshCaption;
     Procedure OnCancelButtonClick(Sender: TObject);
     Procedure AddJob(Const aJob: TJob);
   public
@@ -64,6 +65,11 @@ Begin
   GroupBox1 := Nil;
 End;
 
+Procedure TForm7.RefreshCaption;
+Begin
+  caption := format('Job details, %d pending jobs', [length(PendingJobs)]);
+End;
+
 Procedure TForm7.OnCancelButtonClick(Sender: TObject);
 Var
   index, i, t: Integer;
@@ -72,7 +78,8 @@ Begin
   index := TButton(sender).Tag;
   jb := PendingJobs[index];
   If Not RevertJob(jb) Then Begin
-    showmessage('Error, was not able to revert job, can not delete it.');
+    showmessage('Error, was not able to revert job, can not delete it.' + LineEnding +
+      'Is the root folder "' + jb.SourceRoot + '" available ?');
     exit;
   End;
   // den Pending Job Index Löschen und das Pending Job Array nachführen
@@ -80,35 +87,46 @@ Begin
     PendingJobs[i] := PendingJobs[i + 1];
   End;
   setlength(PendingJobs, high(PendingJobs));
-  fJobs[index].free; // Die LCL des Jobs Löschen
+  // Die LCL des Jobs Löschen, der Button der uns gerade aufruft gehört dazu -> nicht direkt .free
+  fJobs[index].Name := '';
+  fJobs[index].Visible := false;
+  Application.ReleaseComponent(fJobs[index]);
   // Alle Button Tags und die Groupboxen die danach kommen, nach führen
-  t := 8;
+  t := Scale96ToForm(8);
   For i := 0 To index - 1 Do Begin
-    t := t + fJobs[i].Height + 8;
+    t := t + fJobs[i].Height + Scale96ToForm(8);
   End;
   For i := index To high(fJobs) - 1 Do Begin
     fJobs[i] := fJobs[i + 1];
     fJobs[i].Top := t;
-    t := t + fJobs[i].Height + 8;
+    t := t + fJobs[i].Height + Scale96ToForm(8);
 
     fJobCancelButtons[i] := fJobCancelButtons[i + 1];
     fJobCancelButtons[i].Tag := i;
   End;
   setlength(fJobCancelButtons, high(fJobCancelButtons));
   setlength(fJobs, high(fJobs));
+  RefreshCaption;
 End;
 
 Procedure TForm7.AddJob(Const aJob: TJob);
+
+  Function S(aValue: Integer): Integer;
+  Begin
+    result := Scale96ToForm(aValue);
+  End;
+
 Var
   t, index, i: Integer;
   g: TGroupBox;
   l: TLabel;
   e: TEdit;
   b: TButton;
+  state: String;
 Begin
-  t := 8;
+  t := S(8);
   For i := 0 To high(fJobs) Do Begin
-    t := t + fJobs[i].Height + 8;
+    t := t + fJobs[i].Height + S(8);
   End;
 
   setlength(fJobCancelButtons, high(fJobCancelButtons) + 2);
@@ -118,51 +136,59 @@ Begin
   g := TGroupBox.Create(ScrollBox1);
   g.name := 'Job' + inttostr(index);
   g.Parent := ScrollBox1;
-  g.left := 8;
+  g.left := S(8);
   g.top := t;
-  g.Width := ScrollBox1.Width - 16;
+  g.Width := ScrollBox1.ClientWidth - S(16);
   g.Anchors := [akTop, akLeft, akRight];
-  g.Caption := ' ' + JobDetailToString(aJob.Job) + ' ';
+  // Warum kann der Job gerade (nicht) ausgeführt werden ?
+  state := 'ready to execute';
+  If Not DirectoryExists(aJob.TargetRoot) Then state := 'destination is offline';
+  If Not FileExists(aJob.RealSourceFile) Then state := 'source is offline';
+  g.Caption := ' ' + JobDetailToString(aJob.Job) + ', ' + FileSizeToString(aJob.FileSize) + ', ' + state + ' ';
   Case aJob.Job Of
     jMove: Begin
-        g.Height := 137;
+        g.Height := S(137);
         l := TLabel.Create(g);
         l.name := 'SourceLabel';
         l.Parent := g;
         l.caption := 'Source:';
-        l.Left := 8;
-        l.top := 8;
+        l.Left := S(8);
+        l.top := S(8);
         e := TEdit.Create(g);
         e.Name := 'SourceEdit';
         e.Parent := g;
+        e.ReadOnly := true;
         e.text := aJob.RealSourceFile;
-        e.Top := 24;
-        e.Left := 8;
-        e.Width := g.Width - 89;
+        e.Top := S(24);
+        e.Left := S(8);
+        e.Width := g.Width - S(109);
         e.Anchors := [akTop, akLeft, akRight];
         l := TLabel.create(g);
         l.name := 'DestLabel';
         l.parent := g;
-        l.Left := 8;
-        l.top := 64;
+        l.Left := S(8);
+        l.top := S(64);
         l.Caption := 'Destination:';
         e := TEdit.Create(g);
         e.Name := 'DestEdit';
         e.Parent := g;
+        e.ReadOnly := true;
         e.text := aJob.TargetRoot + ajob.TargetFilename;
-        e.Top := 80;
-        e.Left := 8;
-        e.Width := g.Width - 89;
+        e.Top := S(80);
+        e.Left := S(8);
+        e.Width := g.Width - S(109);
         e.Anchors := [akTop, akLeft, akRight];
         b := TButton.Create(g);
         b.name := 'DelButton';
         b.Parent := g;
-        b.left := g.Width - 75;
-        b.Top := 24;
-        b.Width := 59;
-        b.Height := 79;
+        b.left := g.Width - S(95);
+        b.Top := S(24);
+        b.Width := S(79);
+        b.Height := S(79);
         b.Tag := index;
-        b.Caption := 'Cancel';
+        b.Caption := 'Cancel job';
+        b.Hint := 'The file stays at its source, if necessary it will be moved back from the job temp folder.';
+        b.ShowHint := true;
         b.OnClick := @OnCancelButtonClick;
         b.Anchors := [akTop, akRight];
         fJobCancelButtons[high(fJobCancelButtons)] := b;
@@ -190,7 +216,7 @@ Begin
   For i := 0 To high(PendingJobs) Do Begin
     AddJob(PendingJobs[i]);
   End;
-
+  RefreshCaption;
 End;
 
 End.

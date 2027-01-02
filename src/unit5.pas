@@ -76,25 +76,42 @@ Procedure TForm5.Button3Click(Sender: TObject);
 Begin
   form12.Init(fDataSetIndex);
   form12.ShowModal;
+  edit1.text := DataBase[fDataSetIndex].Categories.Join(', ');
 End;
 
 Procedure TForm5.Init(aDataSetIndex: Integer);
 Begin
   fDataSetIndex := aDataSetIndex;
   label2.caption := DataBase[aDataSetIndex].Filename;
+  label2.Hint := DataBase[aDataSetIndex].Root + DataBase[aDataSetIndex].Filename; // Lange Namen passen nicht immer ins Fenster
   label4.caption := RootFolderToRootLabel(DataBase[aDataSetIndex].Root);
+  If Not DirectoryExists(DataBase[aDataSetIndex].Root) Then label4.caption := label4.caption + ' (offline)';
   label6.caption := FileSizeToString(DataBase[aDataSetIndex].Size);
   // Tatsächliche Einträge in der Datenbank
-//    Rating: TStringArray; // ";" Liste von Freitexten
+  label7.caption := 'Ratings: ' + DataBase[aDataSetIndex].Rating.Join(', '); // ";" Liste von Freitexten
+  label7.Visible := assigned(DataBase[aDataSetIndex].Rating); // Bisher kann man sie noch nicht eingeben
   edit1.text := DataBase[aDataSetIndex].Categories.Join(', ');
   memo1.Text := DataBase[aDataSetIndex].Comment; // Freitext, den der User beliebig setzen kann
-  //    Scedule: TDateTime; // 0 = Deaktiviert, <> Zeitpunkt in der Zukunft, ab dem "Comment" gezeigt wird wenn nach Wiedervorlagen gefragt wird
+  // 0 = Deaktiviert, <> Zeitpunkt in der Zukunft, ab dem "Comment" gezeigt wird wenn nach Wiedervorlagen gefragt wird
+  If DataBase[aDataSetIndex].Scedule = 0 Then Begin
+    DateEdit1.Clear;
+  End
+  Else Begin
+    DateEdit1.Date := DataBase[aDataSetIndex].Scedule;
+  End;
   label12.caption := FormatDateTime('HH:MM:SS, DD.MM.YYYY', DataBase[aDataSetIndex].Added);
 End;
 
 Procedure TForm5.LCLToDataSet(aDataSetIndex: Integer);
+Var
+  d: TDateTime;
 Begin
-  // TODO: Hier fehlt noch einiges..
+  d := DateEdit1.Date;
+  If d = NullDate Then d := 0;
+  If trunc(DataBase[aDataSetIndex].Scedule) <> trunc(d) Then Begin
+    DataBase[aDataSetIndex].Scedule := d;
+    DBChanged := true;
+  End;
   If DataBase[aDataSetIndex].Comment <> Memo1.Text Then Begin
     DataBase[aDataSetIndex].Comment := Memo1.Text;
     DBChanged := true;
